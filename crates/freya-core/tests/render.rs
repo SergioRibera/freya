@@ -282,3 +282,76 @@ pub fn gradient_text_follows_the_paragraph() {
         "the gradient did not follow the text, off by {biggest_difference} levels"
     );
 }
+
+/// Renders a `100x60` rect with the given border, offset from the pixel grid, and returns the
+/// color at each of the given points, relative to the rect.
+fn border_colors<const N: usize>(
+    offset: f32,
+    corner_radius: f32,
+    border: Border,
+    points: [(i32, i32); N],
+) -> [SkColor; N] {
+    let mut test = launch_test(move || {
+        rect()
+            .expanded()
+            .background(Color::WHITE)
+            .padding(20. + offset)
+            .child(
+                rect()
+                    .width(Size::px(100.))
+                    .height(Size::px(60.))
+                    .corner_radius(corner_radius)
+                    .border(border.clone()),
+            )
+    });
+    test.sync_and_update();
+
+    let image = SkImage::from_encoded(test.render())
+        .and_then(|image| image.make_raster_image(None, None))
+        .unwrap();
+    let pixels = image.peek_pixels().unwrap();
+    points.map(|(x, y)| pixels.get_color((x + 20, y + 20)))
+}
+
+#[test]
+fn border_sides_without_width_are_not_painted() {
+    for (alignment, border_y) in [
+        (BorderAlignment::Inner, 57),
+        (BorderAlignment::Center, 60),
+        (BorderAlignment::Outer, 63),
+    ] {
+        for corner_radius in [0., 12., 20.] {
+            for offset in [0., 0.25, 0.5, 0.75] {
+                let border = Border::bottom(Color::RED, 6.).alignment(alignment);
+                let [top, right, left, bottom] = border_colors(
+                    offset,
+                    corner_radius,
+                    border,
+                    [(50, 0), (100, 30), (0, 30), (50, border_y)],
+                );
+
+                let context = format!("{alignment:?}, radius {corner_radius}, offset {offset}");
+                assert_eq!(top, SkColor::WHITE, "top, {context}");
+                assert_eq!(right, SkColor::WHITE, "right, {context}");
+                assert_eq!(left, SkColor::WHITE, "left, {context}");
+                assert_eq!(bottom, SkColor::RED, "bottom, {context}");
+            }
+        }
+    }
+}
+
+#[test]
+fn border_corners_between_sides_without_width_are_not_painted() {
+    // Point of the arc at 45 degrees in the bottom left corner of a fully rounded rect.
+    let [corner] = border_colors(0., 999., Border::top(Color::RED, 6.), [(9, 51)]);
+
+    assert_eq!(corner, SkColor::WHITE);
+}
+
+#[test]
+fn border_wider_than_the_element_fills_it() {
+    let border = Border::new().fill(Color::RED).width(40.);
+    let [center] = border_colors(0., 12., border, [(50, 30)]);
+
+    assert_eq!(center, SkColor::RED);
+}

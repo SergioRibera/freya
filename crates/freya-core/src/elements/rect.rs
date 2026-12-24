@@ -174,6 +174,11 @@ impl RectElement {
         border_paint.set_anti_alias(true);
         border_paint.set_color(border.fill);
 
+        let layer = canvas.save();
+        for side in Self::borderless_sides(rect, corner_radius, border) {
+            canvas.clip_rect(side, ClipOp::Difference, true);
+        }
+
         match Self::border_shape(rect, corner_radius, border) {
             BorderShape::DRRect(outer, inner) => {
                 canvas.draw_drrect(outer, inner, &border_paint);
@@ -182,6 +187,108 @@ impl RectElement {
                 canvas.draw_path(&path, &border_paint);
             }
         }
+        canvas.restore_to_count(layer);
+    }
+
+    /// Returns the areas along the sides of `base_rect` that have no border width.
+    ///
+    /// The outer and inner edges of the border overlap there, and antialiasing them separately
+    /// leaves a faint line when they are not aligned to the pixel grid.
+    fn borderless_sides(
+        base_rect: SkRect,
+        base_corner_radius: &CornerRadius,
+        border: &Border,
+    ) -> impl Iterator<Item = SkRect> {
+        let BorderWidth {
+            top,
+            right,
+            bottom,
+            left,
+        } = border.width;
+        let radius = Self::fit_corner_radius(base_rect, base_corner_radius);
+        let smoothing = 1.0 + radius.smoothing();
+
+        // How far each corner reaches from the corner of `base_rect`, along both of its sides.
+        let corner = |radius: f32, width_1: f32, width_2: f32| {
+            (radius * smoothing).max(width_1).max(width_2)
+        };
+        let top_left = corner(radius.top_left(), top, left);
+        let top_right = corner(radius.top_right(), top, right);
+        let bottom_right = corner(radius.bottom_right(), bottom, right);
+        let bottom_left = corner(radius.bottom_left(), bottom, left);
+
+        // The range that a side covers, leaving out the corners it shares with a side that has width.
+        let range = |start: f32, end: f32, before: (f32, f32), after: (f32, f32)| {
+            let (before_width, before_corner) = before;
+            let (after_width, after_corner) = after;
+            let mut depth = 1.0_f32;
+            let start = if before_width == 0.0 {
+                depth = depth.max(before_corner);
+                start - 1.0
+            } else {
+                start + before_corner
+            };
+            let end = if after_width == 0.0 {
+                depth = depth.max(after_corner);
+                end + 1.0
+            } else {
+                end - after_corner
+            };
+            (start, end, depth)
+        };
+
+        let SkRect {
+            left: min_x,
+            top: min_y,
+            right: max_x,
+            bottom: max_y,
+        } = base_rect;
+
+        let top_side = (top == 0.0).then(|| {
+            let (start, end, depth) = range(min_x, max_x, (left, top_left), (right, top_right));
+            SkRect::new(start, min_y - 1.0, end, min_y + depth)
+        });
+        let right_side = (right == 0.0).then(|| {
+            let (start, end, depth) = range(min_y, max_y, (top, top_right), (bottom, bottom_right));
+            SkRect::new(max_x - depth, start, max_x + 1.0, end)
+        });
+        let bottom_side = (bottom == 0.0).then(|| {
+            let (start, end, depth) =
+                range(min_x, max_x, (left, bottom_left), (right, bottom_right));
+            SkRect::new(start, max_y - depth, end, max_y + 1.0)
+        });
+        let left_side = (left == 0.0).then(|| {
+            let (start, end, depth) = range(min_y, max_y, (top, top_left), (bottom, bottom_left));
+            SkRect::new(min_x - 1.0, start, min_x + depth, end)
+        });
+
+        [top_side, right_side, bottom_side, left_side]
+            .into_iter()
+            .flatten()
+            .filter(|side| !side.is_empty())
+    }
+
+    /// Scales the corner radii down so that they fit in `rect`, the same way Skia does it.
+    fn fit_corner_radius(rect: SkRect, corner_radius: &CornerRadius) -> CornerRadius {
+        let ratio = |size: f32, radii: f32| if radii > size { size / radii } else { 1.0 };
+        let scale = ratio(
+            rect.width(),
+            corner_radius.top_left() + corner_radius.top_right(),
+        )
+        .min(ratio(
+            rect.width(),
+            corner_radius.bottom_left() + corner_radius.bottom_right(),
+        ))
+        .min(ratio(
+            rect.height(),
+            corner_radius.top_left() + corner_radius.bottom_left(),
+        ))
+        .min(ratio(
+            rect.height(),
+            corner_radius.top_right() + corner_radius.bottom_right(),
+        ));
+
+        corner_radius.with_scale(scale).into_owned()
     }
 
     /// Returns a `Path` that will draw a [`Border`] around a base rectangle.
@@ -194,6 +301,8 @@ impl RectElement {
     ) -> BorderShape {
         let border_alignment = border.alignment;
         let border_width = border.width;
+        // The outer and inner radii derive from what is actually drawn, so that both edges match.
+        let base_corner_radius = Self::fit_corner_radius(base_rect, base_corner_radius);
 
         // First we create a path that is outset from the rect by a certain amount on each side.
         //
@@ -300,7 +409,12 @@ impl RectElement {
                     rect.right -= border_width.right * alignment_scale;
                     rect.bottom -= border_width.bottom * alignment_scale;
 
-                    rect
+                    // The border covers everything once its sides meet.
+                    if rect.is_empty() {
+                        SkRect::new_empty()
+                    } else {
+                        rect
+                    }
                 },
                 &[
                     (corner_radius.top_left(), corner_radius.top_left()).into(),
