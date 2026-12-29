@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 use crate::{
     data::Interactive,
     element::EventMeasurementContext,
@@ -22,11 +24,17 @@ impl ragnarok::EventsMeasurer for EventsMeasurerAdapter<'_> {
     type Emmitable = EmmitableEvent;
 
     fn get_listeners_of(&self, name: &Self::Name) -> impl Iterator<Item = &Self::Key> {
-        self.tree
+        let mut listeners = self
+            .tree
             .listeners
             .get(name)
-            .map(|l| l.iter())
-            .unwrap_or_else(|| [].iter())
+            .map(|listeners| listeners.iter().collect::<Vec<_>>())
+            .unwrap_or_default();
+        // The deepest nodes go first, so they can take an event before the ones around them.
+        if name.is_capture() {
+            listeners.sort_by_key(|node_id| Reverse(self.tree.heights.get(node_id)));
+        }
+        listeners.into_iter()
     }
 
     fn is_listening_to(&self, key: &Self::Key, name: &Self::Name) -> bool {

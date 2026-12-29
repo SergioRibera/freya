@@ -609,3 +609,34 @@ fn cursor_property() {
     test.sync_and_update();
     assert_eq!(test.cursor_icon(), CursorIcon::default());
 }
+
+/// However many listeners there are, the inner of two nodes that capture the same event gets it
+/// first and can keep it from the outer one.
+#[test]
+fn inner_captures_go_first() {
+    fn app() -> impl IntoElement {
+        let mut inner = use_consume::<State<Vec<&'static str>>>();
+        let mut outer = inner;
+        rect()
+            .expanded()
+            .on_capture_global_pointer_move(move |_| outer.write().push("outer"))
+            .children((0..40).map(|_| rect().on_global_pointer_move(|_| {})))
+            .child(rect().child(rect().on_capture_global_pointer_move(
+                move |e: Event<PointerEventData>| {
+                    inner.write().push("inner");
+                    e.prevent_default();
+                },
+            )))
+    }
+
+    let (mut test, calls) = TestingRunner::new(
+        app,
+        (300., 300.).into(),
+        |runner| runner.provide_root_context(|| State::create(Vec::<&'static str>::new())),
+        1.,
+    );
+    test.sync_and_update();
+    test.move_cursor((10., 10.));
+    test.move_cursor((20., 20.));
+    assert_eq!(*calls.peek(), ["inner", "inner"]);
+}

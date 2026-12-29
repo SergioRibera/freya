@@ -68,31 +68,26 @@ impl PartialOrd for EventName {
 
 impl Ord for EventName {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        match self {
-            // Capture events have max priority
-            e if e.is_capture() => std::cmp::Ordering::Less,
-            // Left events have more priority over non-left
-            e if e.is_left() => std::cmp::Ordering::Less,
-            // Exclusive left events have more priority over non-exclusive-left
-            e if e.is_exclusive_left() => std::cmp::Ordering::Less,
-            // Over events have priority over enter events
-            e if e.is_non_exclusive_enter() => std::cmp::Ordering::Less,
-            // Non-capture globals fire last
-            e if e.is_global() => std::cmp::Ordering::Greater,
-            e => {
-                if other.is_global() {
-                    std::cmp::Ordering::Less
-                } else if e == other {
-                    std::cmp::Ordering::Equal
-                } else {
-                    std::cmp::Ordering::Greater
-                }
-            }
-        }
+        self.priority().cmp(&other.priority())
     }
 }
 
 impl EventName {
+    /// Events with a lower value are emitted first, the ones that share it keep their order.
+    fn priority(&self) -> u8 {
+        match self {
+            // Capture events have max priority
+            e if e.is_capture() => 0,
+            // Left events have more priority over non-left
+            e if e.is_left() => 1,
+            // Over events have priority over enter events
+            e if e.is_non_exclusive_enter() => 2,
+            // Non-capture globals fire last
+            e if e.is_global() => 4,
+            _ => 3,
+        }
+    }
+
     /// Check if this even captures others or not
     pub fn is_capture(&self) -> bool {
         matches!(

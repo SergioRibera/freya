@@ -88,9 +88,9 @@ impl<T: EventsMeasurer + private::Sealed> EventsMeasurerRunner for T {
             source_events,
             &mut emmitable_events,
         );
-        // Join all the emmitable events and sort them
+        // Join all the emmitable events and sort them, keeping the order between equal ones
         emmitable_events.extend(collateral_emmitable_events);
-        emmitable_events.sort_unstable();
+        emmitable_events.sort();
 
         let mut flattened_potential_events = potential_events.into_values().flatten().collect_vec();
         flattened_potential_events.sort_unstable();
